@@ -7,8 +7,9 @@ import json
 import boto3
 import os
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
+from boto3.dynamodb.conditions import Key
 
 dynamodb = boto3.resource('dynamodb')
 sns = boto3.client('sns')
@@ -136,15 +137,10 @@ def lambda_handler(event, context):
     try:
         print("Starting price check...")
         
-        # Get all active alerts
-        response = table.scan(
-            FilterExpression='#status = :status',
-            ExpressionAttributeNames={
-                '#status': 'status'
-            },
-            ExpressionAttributeValues={
-                ':status': 'active'
-            }
+        # Get all active alerts using StatusIndex GSI for better performance
+        response = table.query(
+            IndexName='StatusIndex',
+            KeyConditionExpression=Key('status').eq('active')
         )
         
         active_alerts = response.get('Items', [])
@@ -197,7 +193,7 @@ def lambda_handler(event, context):
                         send_sms_notification(alert['user_phone'], message)
                         
                         # Update alert status to triggered
-                        timestamp = datetime.utcnow().isoformat() + 'Z'
+                        timestamp = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
                         table.update_item(
                             Key={'alert_id': alert['alert_id']},
                             UpdateExpression='SET #status = :status, triggered_at = :triggered_at, updated_at = :updated_at',

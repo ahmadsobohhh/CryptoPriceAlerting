@@ -5,7 +5,7 @@ import json
 import boto3
 import uuid
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 dynamodb = boto3.resource('dynamodb')
@@ -93,7 +93,7 @@ def lambda_handler(event, context):
         
         # Create alert item
         alert_id = str(uuid.uuid4())
-        timestamp = datetime.utcnow().isoformat() + 'Z'
+        timestamp = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
         
         alert_item = {
             'alert_id': alert_id,

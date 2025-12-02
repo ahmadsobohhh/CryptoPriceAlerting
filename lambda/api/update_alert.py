@@ -4,7 +4,7 @@ Lambda function to update an existing crypto price alert.
 import json
 import boto3
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from boto3.dynamodb.conditions import Key
 
@@ -86,7 +86,7 @@ def lambda_handler(event, context):
         # Build update expression
         update_expression = "SET updated_at = :updated_at"
         expression_values = {
-            ':updated_at': datetime.utcnow().isoformat() + 'Z'
+            ':updated_at': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
         }
         
         # Add optional fields to update

@@ -1,0 +1,235 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Serverless Crypto Price Alerting Service
+
+Parameters:
+  Environment:
+    Type: String
+    Default: prod
+    Description: Environment name (e.g., dev, prod)
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 256
+    Environment:
+      Variables:
+        ALERTS_TABLE: !Ref AlertsTable
+
+Resources:
+  # DynamoDB Table
+  AlertsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${Environment}-CryptoAlerts'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: alert_id
+          AttributeType: S
+        - AttributeName: user_phone
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: crypto_symbol
+          AttributeType: S
+      KeySchema:
+        - AttributeName: alert_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: UserPhoneIndex
+          KeySchema:
+            - AttributeName: user_phone
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: StatusIndex
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: crypto_symbol
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: CryptoPriceAlerting
+
+  # API Gateway
+  CryptoAlertApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub '${Environment}-CryptoAlertApi'
+      StageName: !Ref Environment
+      Cors:
+        AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
+        AllowHeaders: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+        AllowOrigin: "'*'"
+
+  # Lambda Functions for API
+  CreateAlertFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${Environment}-CreateAlert'
+      CodeUri: lambda/api/
+      Handler: create_alert.lambda_handler
+      Description: Create a new crypto price alert
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+      Events:
+        CreateAlert:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CryptoAlertApi
+            Path: /alerts
+            Method: POST
+
+  GetAlertsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${Environment}-GetAlerts'
+      CodeUri: lambda/api/
+      Handler: get_alerts.lambda_handler
+      Description: Get all alerts for a user
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AlertsTable
+      Events:
+        GetAlerts:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CryptoAlertApi
+            Path: /alerts
+            Method: GET
+
+  UpdateAlertFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${Environment}-UpdateAlert'
+      CodeUri: lambda/api/
+      Handler: update_alert.lambda_handler
+      Description: Update an existing crypto price alert
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+      Events:
+        UpdateAlert:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CryptoAlertApi
+            Path: /alerts/{alert_id}
+            Method: PUT
+
+  DeleteAlertFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${Environment}-DeleteAlert'
+      CodeUri: lambda/api/
+      Handler: delete_alert.lambda_handler
+      Description: Delete a crypto price alert
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+      Events:
+        DeleteAlert:
+          Type: Api
+          Properties:
+            RestApiId: !Ref CryptoAlertApi
+            Path: /alerts/{alert_id}
+            Method: DELETE
+
+  # Scheduled Lambda Function for Price Checking
+  PriceCheckerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${Environment}-PriceChecker'
+      CodeUri: lambda/scheduler/
+      Handler: price_checker.lambda_handler
+      Description: Check crypto prices and trigger alerts
+      Timeout: 300
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AlertsTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sns:Publish
+              Resource: '*'
+      Events:
+        ScheduledEvent:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Description: Check prices every 5 minutes
+            Enabled: true
+
+  # CloudWatch Log Groups
+  CreateAlertLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Environment}-CreateAlert'
+      RetentionInDays: 7
+
+  GetAlertsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Environment}-GetAlerts'
+      RetentionInDays: 7
+
+  UpdateAlertLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Environment}-UpdateAlert'
+      RetentionInDays: 7
+
+  DeleteAlertLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Environment}-DeleteAlert'
+      RetentionInDays: 7
+
+  PriceCheckerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Environment}-PriceChecker'
+      RetentionInDays: 7
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub 'https://${CryptoAlertApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}'
+    Export:
+      Name: !Sub '${Environment}-CryptoAlertApiUrl'
+
+  AlertsTableName:
+    Description: DynamoDB table name
+    Value: !Ref AlertsTable
+    Export:
+      Name: !Sub '${Environment}-AlertsTableName'
+
+  CreateAlertFunctionArn:
+    Description: Create Alert Lambda Function ARN
+    Value: !GetAtt CreateAlertFunction.Arn
+
+  GetAlertsFunctionArn:
+    Description: Get Alerts Lambda Function ARN
+    Value: !GetAtt GetAlertsFunction.Arn
+
+  UpdateAlertFunctionArn:
+    Description: Update Alert Lambda Function ARN
+    Value: !GetAtt UpdateAlertFunction.Arn
+
+  DeleteAlertFunctionArn:
+    Description: Delete Alert Lambda Function ARN
+    Value: !GetAtt DeleteAlertFunction.Arn
+
+  PriceCheckerFunctionArn:
+    Description: Price Checker Lambda Function ARN
+    Value: !GetAtt PriceCheckerFunction.Arn
